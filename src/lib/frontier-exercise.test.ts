@@ -28,6 +28,45 @@ const entry: FrontierEntrySave = {
 }
 
 describe("Changing a Frontier exercise measurement", () => {
+  it("labels a legacy weight and marks the movement unilateral without recording another effort", () => {
+    const original: FrontierExercise = { ...exercise, metric: "weight" }
+    const labeled = updateFrontierExercise(original, {
+      ...entry, metric: "weight", value: { primary: 10 }, valueAction: "unchanged", loadBasis: "per-hand", unilateral: true,
+    }, now)
+    expect(labeled.unilateral).toBe(true)
+    expect(labeled.changes).toBe(original.changes)
+    expect(labeled.attempts).toBe(original.attempts)
+    expect(labeled.metricHistory).toBeUndefined()
+    expect(formatFrontierChange(labeled.metric, labeled.changes[0], labeled.loadBasis)).toBe("10 lb per hand")
+  })
+
+  it("keeps per-hand and total marks in separate histories when switching conventions", () => {
+    const original: FrontierExercise = {
+      ...exercise, metric: "weight-time", resistanceUnit: "kg", loadBasis: "per-hand", unilateral: true,
+      changes: [{ id: "old", kind: "progress", value: { primary: 10, unit: "kg", secondary: 30 } }],
+    }
+    const updated = updateFrontierExercise(original, {
+      ...entry, resistanceUnit: "kg", loadBasis: "total", value: { primary: 20, unit: "kg", secondary: 30 },
+    }, now)
+    const archived = updated.metricHistory![0]
+    expect(archived.attempts).toEqual(original.attempts)
+    expect(formatFrontierChange(archived.metric, archived.changes[0], archived.loadBasis)).toBe("10 kg per hand / 30s")
+    expect(formatFrontierChange(updated.metric, updated.changes[0], updated.loadBasis)).toBe("20 kg total / 30s")
+    expect(updated.unilateral).toBe(true)
+  })
+
+  it("can correct a unilateral frontier down to what both sides achieved", () => {
+    const original: FrontierExercise = { ...exercise, metric: "weight", loadBasis: "per-side", unilateral: true }
+    const corrected = updateFrontierExercise(original, {
+      ...entry, metric: "weight", loadBasis: "per-side", value: { primary: 8 }, valueAction: "correction",
+    }, now)
+    expect(corrected.changes).toHaveLength(2)
+    expect(corrected.changes[1].kind).toBe("correction")
+    expect(formatFrontierChange(corrected.metric, corrected.changes[1], corrected.loadBasis)).toBe("8 lb per side")
+    expect(corrected.attempts).toEqual(original.attempts)
+    expect(corrected.metricHistory).toBeUndefined()
+  })
+
   it("keeps the exercise identity and archives marks and attempts in their original units", () => {
     const updated = updateFrontierExercise(exercise, entry, now)
     expect(updated).toMatchObject({ id: exercise.id, order: 2, createdAt: exercise.createdAt, metric: "weight-time", attempts: [] })

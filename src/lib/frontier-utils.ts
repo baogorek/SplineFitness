@@ -1,4 +1,21 @@
-import { FrontierChange, FrontierMetric, FrontierValue } from "@/types/frontier"
+import { FrontierChange, FrontierLoadBasis, FrontierMetric, FrontierResistanceUnit, FrontierValue } from "@/types/frontier"
+
+const FRONTIER_LOAD_LABELS: Record<FrontierLoadBasis, string> = {
+  unspecified: "",
+  total: "total",
+  "per-hand": "per hand",
+  "per-side": "per side",
+}
+
+export function isFrontierWeightMetric(metric: FrontierMetric): boolean {
+  return metric === "weight" || metric === "weight-time"
+}
+
+export function frontierWeightFieldLabel(unit?: FrontierResistanceUnit, basis: FrontierLoadBasis = "unspecified"): string {
+  if (unit === "setting") return "Resistance setting"
+  if (basis === "total") return "Total weight"
+  return basis === "unspecified" ? "Weight" : `Weight ${FRONTIER_LOAD_LABELS[basis]}`
+}
 
 export const FRONTIER_METRIC_OPTIONS: Array<{
   value: FrontierMetric
@@ -84,10 +101,12 @@ export function isFrontierImprovement(
   return next.primary > current.primary
 }
 
-export function formatFrontierValue(metric: FrontierMetric, value: FrontierValue | null): string {
+export function formatFrontierValue(metric: FrontierMetric, value: FrontierValue | null, loadBasis: FrontierLoadBasis = "unspecified"): string {
   if (!value) return "No mark yet"
 
-  const load = value.unit === "setting" ? `Setting ${formatNumber(value.primary)}` : `${formatNumber(value.primary)} ${value.unit ?? "lb"}`
+  const load = value.unit === "setting"
+    ? `Setting ${formatNumber(value.primary)}`
+    : [formatNumber(value.primary), value.unit ?? "lb", FRONTIER_LOAD_LABELS[loadBasis]].filter(Boolean).join(" ")
   switch (metric) {
     case "reps":
       return `${formatNumber(value.primary)} rep${value.primary === 1 ? "" : "s"}`
@@ -109,12 +128,13 @@ export function formatFrontierValue(metric: FrontierMetric, value: FrontierValue
 
 export function formatFrontierChange(
   metric: FrontierMetric,
-  change: FrontierChange | null
+  change: FrontierChange | null,
+  loadBasis?: FrontierLoadBasis
 ): string {
   if (!change) return "No mark yet"
-  if (metric !== "freeform" && change.value) return formatFrontierValue(metric, change.value)
+  if (metric !== "freeform" && change.value) return formatFrontierValue(metric, change.value, loadBasis)
   if (change.rawValue) return change.rawValue
-  return formatFrontierValue(metric, change.value ?? null)
+  return formatFrontierValue(metric, change.value ?? null, loadBasis)
 }
 
 export function formatDuration(totalSeconds: number): string {

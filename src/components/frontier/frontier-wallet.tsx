@@ -41,6 +41,7 @@ import {
   normalizeFrontierCard,
   normalizeFrontierEquipment,
 } from "@/lib/frontier-structure"
+import { FrontierExerciseDetails } from "./frontier-exercise-details"
 import { FrontierEntrySheet } from "./frontier-entry-sheet"
 import { FrontierImportSheet } from "./frontier-import-sheet"
 import { FrontierPaperCard } from "./frontier-paper-card"
@@ -76,6 +77,7 @@ export function FrontierWallet({ onBack }: FrontierWalletProps) {
   const [entrySheetOpen, setEntrySheetOpen] = useState(false)
   const [importSheetOpen, setImportSheetOpen] = useState(false)
   const [importNotice, setImportNotice] = useState<string | null>(null)
+  const [viewedExerciseId, setViewedExerciseId] = useState<string | null>(null)
   const [editingExerciseId, setEditingExerciseId] = useState<string | null>(null)
   const [locationSheetMode, setLocationSheetMode] = useState<"add" | "edit" | null>(null)
   const [loadError, setLoadError] = useState(false)
@@ -156,6 +158,12 @@ export function FrontierWallet({ onBack }: FrontierWalletProps) {
     })
     return [...options.values()]
   }, [currentCard])
+  const viewedExercise = currentCard?.exercises.find((exercise) => exercise.id === viewedExerciseId)
+  const editExercise = (exercise: FrontierExercise) => {
+    setViewedExerciseId(null)
+    setEditingExerciseId(exercise.id)
+    setEntrySheetOpen(true)
+  }
   const editingExercise = currentCard?.exercises.find(
     (exercise) => exercise.id === editingExerciseId
   ) ?? null
@@ -211,6 +219,8 @@ export function FrontierWallet({ onBack }: FrontierWalletProps) {
         bodyPart: entry.bodyPart,
         metric: entry.metric,
         resistanceUnit: entry.resistanceUnit ?? "lb",
+        ...(entry.loadBasis ? { loadBasis: entry.loadBasis } : {}),
+        unilateral: entry.unilateral ?? false,
         metricSource: "user",
         changes,
         order: currentCard.exercises.length,
@@ -468,7 +478,7 @@ export function FrontierWallet({ onBack }: FrontierWalletProps) {
       </header>
 
       <main className={`mx-auto flex w-full max-w-3xl flex-col px-2 pt-6 sm:px-6 sm:pt-8 ${timerSession ? "pb-28" : "pb-8"}`}>
-        {!(timerSession && timerExpanded) && restTimer}
+        {!viewedExercise && !(timerSession && timerExpanded) && restTimer}
         <div className="mb-4 flex items-center justify-between px-2 sm:px-8">
           <Button
             variant="outline"
@@ -505,12 +515,8 @@ export function FrontierWallet({ onBack }: FrontierWalletProps) {
         <FrontierPaperCard
           key={currentCard.id}
           card={currentCard}
-          onSetAttemptToday={(exercise, tried) => handleSetAttemptToday(currentCard.id, exercise.id, tried)}
-          onUndoEffort={(exercise, attemptId) => handleUndoTimedEffort(currentCard.id, exercise.id, attemptId)}
-          onExerciseClick={(exercise) => {
-            setEditingExerciseId(exercise.id)
-            setEntrySheetOpen(true)
-          }}
+          onViewExercise={(exercise) => setViewedExerciseId(exercise.id)}
+          onEditExercise={editExercise}
           onAddExercise={() => {
             setEditingExerciseId(null)
             setEntrySheetOpen(true)
@@ -519,10 +525,6 @@ export function FrontierWallet({ onBack }: FrontierWalletProps) {
           timerInUse={timerSession !== null}
           onOpenTimer={() => {
             setTimerSession((current) => current ?? { cardId: currentCard.id, exercise: null })
-            setTimerExpanded(true)
-          }}
-          onTimeExercise={(exercise) => {
-            setTimerSession((current) => current ?? { cardId: currentCard.id, exercise })
             setTimerExpanded(true)
           }}
           onSwipe={navigate}
@@ -555,6 +557,23 @@ export function FrontierWallet({ onBack }: FrontierWalletProps) {
           Swipe the card to move through your wallet.
         </p>
       </main>
+
+      {viewedExercise && (
+        <FrontierExerciseDetails
+          exercise={viewedExercise}
+          onClose={() => setViewedExerciseId(null)}
+          onEdit={() => editExercise(viewedExercise)}
+          onSetAttemptToday={(tried) => handleSetAttemptToday(currentCard.id, viewedExercise.id, tried)}
+          onUndoEffort={(attemptId) => handleUndoTimedEffort(currentCard.id, viewedExercise.id, attemptId)}
+          restTimer={restTimer}
+          timerInUse={timerSession !== null}
+          onTime={() => {
+            setViewedExerciseId(null)
+            setTimerSession({ cardId: currentCard.id, exercise: viewedExercise })
+            setTimerExpanded(true)
+          }}
+        />
+      )}
 
       {timerSession && (
         <FrontierTimer

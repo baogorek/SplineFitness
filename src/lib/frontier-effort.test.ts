@@ -101,6 +101,17 @@ describe("recording a timed effort", () => {
     expect(() => recordFrontierTimerEffort(cards, "original", "exercise", attempt, { baseline, proposal: { value: { primary: 105 } } })).toThrow("frontier changed")
     expect(cards[0].exercises[0].attempts).toHaveLength(1)
   })
+
+  it("rejects confirmation under a different weight convention or weaker-side rule", () => {
+    const baseline: FrontierExercise = { ...exercise("weight-time", 10, 90), loadBasis: "per-hand" }
+    const effort = { ...attempt, weight: 10 }
+    const update = { baseline, proposal: getFrontierTimerProposal(baseline, effort.elapsedSeconds!, 10)! }
+    for (const edit of [{ loadBasis: "total" as const }, { unilateral: true }]) {
+      const cards = recordFrontierTimerEffort(wallet({ ...baseline, ...edit }), "original", "exercise", effort)
+      expect(() => recordFrontierTimerEffort(cards, "original", "exercise", effort, update)).toThrow("frontier changed")
+      expect(cards[0].exercises[0].attempts).toEqual([effort])
+    }
+  })
   it("does not overwrite edits to the name when saving a timer result", () => {
     const baseline = exercise()
     const cards = wallet({ ...baseline, name: "Renamed hold" })

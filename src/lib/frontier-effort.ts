@@ -102,7 +102,11 @@ export function recordFrontierTimerEffort(
   if (update && !alreadyUpdated) {
     const baselineMark = getCurrentFrontierChange(update.baseline.metric, update.baseline.changes)
     const currentMark = getCurrentFrontierChange(exercise.metric, exercise.changes)
-    if (exercise.metric !== update.baseline.metric || (exercise.resistanceUnit ?? "lb") !== (update.baseline.resistanceUnit ?? "lb") || currentMark?.id !== baselineMark?.id) {
+    if (exercise.metric !== update.baseline.metric
+      || (exercise.resistanceUnit ?? "lb") !== (update.baseline.resistanceUnit ?? "lb")
+      || (exercise.loadBasis ?? "unspecified") !== (update.baseline.loadBasis ?? "unspecified")
+      || Boolean(exercise.unilateral) !== Boolean(update.baseline.unilateral)
+      || currentMark?.id !== baselineMark?.id) {
       throw new Error("The frontier changed during this effort. Your attempt is recorded; review the current mark in the editor.")
     }
     const proposal = getFrontierTimerProposal(exercise, attempt.elapsedSeconds, attempt.weight)

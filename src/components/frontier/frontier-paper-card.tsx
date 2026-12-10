@@ -3,21 +3,21 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import {
   Accessibility,
-  ArrowRight,
   Cable,
   ChevronDown,
+  ChevronRight,
   Columns3,
   Dumbbell,
   MoreHorizontal,
   Pencil,
   Plus,
+  Search,
   Timer,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { formatFrontierChange, getCurrentFrontierChange } from "@/lib/frontier-utils"
 import { getFrontierLastTried, getFrontierRecency } from "@/lib/frontier-attempts"
-import { FrontierAttemptButton } from "./frontier-attempt-button"
-import { FrontierEffortUndo } from "./frontier-effort-undo"
 import { getFrontierExerciseStructure } from "@/lib/frontier-structure"
 import { FrontierBodyPart, FrontierCard, FrontierExercise } from "@/types/frontier"
 
@@ -30,44 +30,55 @@ const RECENCY_DOT_COLORS = {
 
 interface FrontierPaperCardProps {
   card: FrontierCard
-  onExerciseClick: (exercise: FrontierExercise) => void
-  onSetAttemptToday: (exercise: FrontierExercise, tried: boolean) => Promise<void>
-  onUndoEffort: (exercise: FrontierExercise, attemptId: string) => Promise<void>
+  onViewExercise: (exercise: FrontierExercise) => void
+  onEditExercise: (exercise: FrontierExercise) => void
   onAddExercise: () => void
   onOpenCardMenu: () => void
   onOpenTimer: () => void
-  onTimeExercise: (exercise: FrontierExercise) => void
   timerInUse: boolean
   onSwipe: (direction: "previous" | "next") => void
 }
 
 export function FrontierPaperCard({
   card,
-  onExerciseClick,
-  onSetAttemptToday,
-  onUndoEffort,
+  onViewExercise,
+  onEditExercise,
   onAddExercise,
   onOpenCardMenu,
   onOpenTimer,
-  onTimeExercise,
   timerInUse,
   onSwipe,
 }: FrontierPaperCardProps) {
-  const touchStartXRef = useRef<number | null>(null)
-  const [expandedExerciseId, setExpandedExerciseId] = useState<string | null>(null)
+  const touchStart = useRef<React.Touch | null>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const [query, setQuery] = useState("")
+  const [station, setStation] = useState("")
   const [collapsedEquipment, setCollapsedEquipment] = useState<Set<string>>(new Set())
   const equipmentGroups = useMemo(() => groupExercises(card.exercises), [card.exercises])
+  const selectedStation = equipmentGroups.length > 1 && equipmentGroups.some((group) => group.name === station) ? station : ""
+  const filtering = Boolean(selectedStation || query.trim())
+  const visibleGroups = useMemo(
+    () => filterGroups(equipmentGroups, selectedStation, query),
+    [equipmentGroups, selectedStation, query]
+  )
   const today = useLocalToday()
 
+  const resetListScroll = () => {
+    if (listRef.current) listRef.current.scrollTop = 0
+  }
+
   const handleTouchStart = (event: React.TouchEvent) => {
-    touchStartXRef.current = event.changedTouches[0]?.clientX ?? null
+    const inFilter = event.target instanceof Element && event.target.closest("input, select")
+    touchStart.current = inFilter ? null : event.changedTouches[0]
   }
 
   const handleTouchEnd = (event: React.TouchEvent) => {
-    if (touchStartXRef.current === null) return
-    const distance = event.changedTouches[0].clientX - touchStartXRef.current
-    touchStartXRef.current = null
-    if (Math.abs(distance) < 55) return
+    const start = touchStart.current
+    touchStart.current = null
+    if (!start) return
+    const end = event.changedTouches[0]
+    const distance = end.clientX - start.clientX
+    if (Math.abs(distance) < 55 || Math.abs(distance) <= Math.abs(end.clientY - start.clientY)) return
     event.preventDefault()
     onSwipe(distance > 0 ? "previous" : "next")
   }
@@ -80,7 +91,7 @@ export function FrontierPaperCard({
       <article
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
-        className="relative flex min-h-[32rem] max-h-[72vh] touch-pan-y flex-col overflow-hidden rounded-[26px] border border-slate-300 bg-[#fffdf7] shadow-[0_22px_60px_-28px_rgba(15,23,42,0.6)] sm:max-h-[68vh]"
+        className="relative flex max-h-[72dvh] min-h-[clamp(24rem,72dvh,32rem)] touch-pan-y flex-col overflow-hidden rounded-[26px] border border-slate-300 bg-[#fffdf7] shadow-[0_22px_60px_-28px_rgba(15,23,42,0.6)] sm:max-h-[68dvh] sm:min-h-[clamp(24rem,68dvh,32rem)]"
       >
         <div className="border-b-2 border-indigo-300/70 px-5 pb-3 pt-5">
           <div className="flex items-center justify-between gap-2">
@@ -110,7 +121,46 @@ export function FrontierPaperCard({
           <h2 className="mt-2 break-words font-serif text-2xl font-bold leading-tight text-slate-900">{card.name}</h2>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        {card.exercises.length > 0 && (
+          <div className="flex shrink-0 items-center gap-2 border-b border-indigo-100 px-3 py-2 sm:px-5">
+            {equipmentGroups.length > 1 && (
+              <div className="relative max-w-[46%]">
+                <select
+                  aria-label="Filter by station"
+                  value={selectedStation}
+                  onChange={(event) => {
+                    setStation(event.target.value)
+                    resetListScroll()
+                  }}
+                  className="h-11 max-w-full appearance-none truncate rounded-md border border-indigo-200 bg-indigo-50 py-1 pl-3 pr-7 text-base font-medium text-indigo-800 focus-visible:outline-indigo-500 sm:text-sm"
+                >
+                  <option value="">All stations</option>
+                  {equipmentGroups.map((group) => <option key={group.name} value={group.name}>{group.name}</option>)}
+                </select>
+                <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2 top-1/2 h-4 w-4 -translate-y-1/2 text-indigo-600" />
+              </div>
+            )}
+            <div className="relative min-w-0 flex-1">
+              <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <Input
+                type="search"
+                aria-label="Search exercises"
+                placeholder="Find exercise"
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value)
+                  resetListScroll()
+                }}
+                onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur() }}
+                enterKeyHint="done"
+                autoComplete="off"
+                className="h-11 bg-white pl-8"
+              />
+            </div>
+          </div>
+        )}
+
+        <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           {card.exercises.length === 0 ? (
             <button
               type="button"
@@ -127,15 +177,28 @@ export function FrontierPaperCard({
             </button>
           ) : (
             <div>
-              {equipmentGroups.map((equipmentGroup, equipmentIndex) => {
-                const collapsed = collapsedEquipment.has(equipmentGroup.name)
+              {visibleGroups.length === 0 && (
+                <div className="px-4 py-8 text-center">
+                  <p role="status" className="text-sm text-slate-600">No matching exercises.</p>
+                  <Button variant="link" className="text-indigo-700" onClick={() => {
+                    setQuery("")
+                    setStation("")
+                    resetListScroll()
+                  }}>
+                    Clear filters
+                  </Button>
+                </div>
+              )}
+              {visibleGroups.map((equipmentGroup, equipmentIndex) => {
+                const collapsed = !filtering && collapsedEquipment.has(equipmentGroup.name)
+                const Heading = filtering ? "h3" : "button"
                 const equipmentId = `frontier-equipment-${toDomId(equipmentGroup.name)}-${equipmentIndex}`
 
                 return (
                   <section key={equipmentGroup.name} className="border-b border-indigo-200/80 last:border-b-0">
-                    <button
-                      type="button"
-                      onClick={() => {
+                    <Heading
+                      type={filtering ? undefined : "button"}
+                      onClick={filtering ? undefined : () => {
                         setCollapsedEquipment((current) => {
                           const next = new Set(current)
                           if (next.has(equipmentGroup.name)) next.delete(equipmentGroup.name)
@@ -143,10 +206,10 @@ export function FrontierPaperCard({
                           return next
                         })
                       }}
-                      aria-expanded={!collapsed}
-                      aria-controls={equipmentId}
+                      aria-expanded={filtering ? undefined : !collapsed}
+                      aria-controls={filtering ? undefined : equipmentId}
                       aria-label={`${equipmentGroup.name}, ${equipmentGroup.exerciseCount} exercise${equipmentGroup.exerciseCount === 1 ? "" : "s"}`}
-                      className="flex w-full items-center gap-2 bg-indigo-50/70 px-3 py-2 text-left text-indigo-950 transition-colors hover:bg-indigo-100/70 sm:px-5"
+                      className="flex w-full items-center gap-2 bg-indigo-50/70 px-3 py-2 text-left text-indigo-950 transition-colors enabled:hover:bg-indigo-100/70 sm:px-5"
                     >
                       <EquipmentIcon name={equipmentGroup.name} />
                       <span className="min-w-0 flex-1 truncate text-xs font-bold uppercase tracking-[0.12em]">
@@ -155,11 +218,11 @@ export function FrontierPaperCard({
                       <span className="text-[10px] font-semibold text-indigo-400">
                         {equipmentGroup.exerciseCount}
                       </span>
-                      <ChevronDown
+                      {!filtering && <ChevronDown
                         aria-hidden="true"
                         className={`h-3.5 w-3.5 shrink-0 text-indigo-400 transition-transform ${collapsed ? "-rotate-90" : ""}`}
-                      />
-                    </button>
+                      />}
+                    </Heading>
 
                     {!collapsed && (
                       <div id={equipmentId}>
@@ -174,8 +237,6 @@ export function FrontierPaperCard({
 
                             <ol>
                               {bodyPartGroup.exercises.map(({ exercise, displayName }) => {
-                                const expanded = expandedExerciseId === exercise.id
-                                const historyId = `frontier-history-${exercise.id}`
                                 const currentChange = getCurrentFrontierChange(exercise.metric, exercise.changes)
                                 const lastTried = getFrontierLastTried(exercise)
                                 const recency = getFrontierRecency(lastTried, today)
@@ -185,16 +246,19 @@ export function FrontierPaperCard({
                                     <div className="grid grid-cols-[minmax(0,1fr)_2.75rem] items-stretch">
                                       <button
                                         type="button"
-                                        onClick={() => setExpandedExerciseId(expanded ? null : exercise.id)}
-                                        aria-expanded={expanded}
-                                        aria-controls={historyId}
-                                        className="group grid min-h-14 min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-2 py-2.5 pl-3 pr-1 text-left transition-colors hover:bg-indigo-50/60 focus-visible:bg-indigo-50 focus-visible:outline-none sm:pl-5"
+                                        onClick={(event) => {
+                                          event.currentTarget.focus({ preventScroll: true })
+                                          onViewExercise(exercise)
+                                        }}
+                                        aria-haspopup="dialog"
+                                        className="group grid min-h-14 min-w-0 grid-cols-[minmax(0,3fr)_minmax(0,2fr)] items-center gap-2 py-2.5 pl-3 pr-1 text-left transition-colors hover:bg-indigo-50/60 focus-visible:bg-indigo-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400 sm:pl-5"
                                       >
                                         <span className="flex min-w-0 items-start gap-2" title={recency.description}>
                                           <span aria-hidden="true" className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${RECENCY_DOT_COLORS[recency.tone]}`} />
                                           <span className="min-w-0">
                                             <span className="block break-words text-sm font-semibold leading-snug text-slate-800">{displayName}</span>
                                             <span className="mt-0.5 block text-[11px] font-medium tabular-nums leading-snug text-slate-500">
+                                              {exercise.unilateral && <span className="font-semibold text-indigo-700">Unilateral · </span>}
                                               <span aria-hidden="true">{recency.shortLabel}</span>
                                               <span className="sr-only">{recency.description}</span>
                                             </span>
@@ -202,100 +266,20 @@ export function FrontierPaperCard({
                                         </span>
                                         <span className="flex min-w-0 items-center justify-end gap-1.5">
                                           <span className="min-w-0 break-words text-right font-mono text-sm font-bold text-indigo-950 transition-colors group-hover:text-indigo-700">
-                                            {formatFrontierChange(exercise.metric, currentChange)}
+                                            {formatFrontierChange(exercise.metric, currentChange, exercise.loadBasis)}
                                           </span>
-                                          <ChevronDown
-                                            aria-hidden="true"
-                                            className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${expanded ? "rotate-180" : ""}`}
-                                          />
+                                          <ChevronRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                                         </span>
                                       </button>
                                       <button
                                         type="button"
-                                        onClick={() => onExerciseClick(exercise)}
+                                        onClick={() => onEditExercise(exercise)}
                                         aria-label={`Edit ${displayName}`}
                                         className="flex min-h-11 items-center justify-center text-indigo-500 transition-colors hover:bg-indigo-50 hover:text-indigo-800 focus-visible:bg-indigo-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400"
                                       >
                                         <Pencil aria-hidden="true" className="h-4 w-4" />
                                       </button>
                                     </div>
-
-                                    {expanded && (
-                                      <div id={historyId} className="bg-indigo-50/45 px-3 pb-3.5 pt-1 sm:px-5">
-                                        <Button
-                                          variant="outline"
-                                          size="sm"
-                                          className="mb-3 mt-1 h-11 w-full border-indigo-200 bg-white text-indigo-700 hover:bg-indigo-100"
-                                          disabled={timerInUse}
-                                          onClick={() => onTimeExercise(exercise)}
-                                          aria-label={`Time ${displayName}`}
-                                        >
-                                          <Timer aria-hidden="true" className="mr-2 h-4 w-4" />
-                                          {timerInUse ? "Finish the active timer to start another" : "Time this exercise"}
-                                        </Button>
-                                        <div className="mb-2 flex items-center justify-between gap-3">
-                                          <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
-                                            History{exercise.changes.length > 0 ? ` · ${exercise.changes.length}` : ""}
-                                          </p>
-                                          <button
-                                            type="button"
-                                            onClick={() => onExerciseClick(exercise)}
-                                            className="flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-800 focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
-                                          >
-                                            <Pencil aria-hidden="true" className="h-3 w-3" />
-                                            Edit or add mark
-                                          </button>
-                                        </div>
-
-                                        {exercise.changes.length > 0 ? (
-                                          <div
-                                            className="touch-pan-x overflow-x-auto pb-1 [scrollbar-width:thin]"
-                                            onTouchStart={(event) => event.stopPropagation()}
-                                            onTouchEnd={(event) => event.stopPropagation()}
-                                          >
-                                            <ol
-                                              aria-label={`${exercise.name} history, oldest to newest`}
-                                              className="flex min-w-max items-center"
-                                            >
-                                              {exercise.changes.map((change, changeIndex) => {
-                                                const current = change.id === currentChange?.id
-                                                return (
-                                                  <li key={change.id} className="flex items-center">
-                                                    {changeIndex > 0 && (
-                                                      <ArrowRight aria-hidden="true" className="mx-1.5 h-3 w-3 text-slate-300" />
-                                                    )}
-                                                    <span
-                                                      className={`rounded-md border px-2 py-1 font-mono text-xs font-semibold ${
-                                                        current
-                                                          ? "border-indigo-300 bg-white text-indigo-950 shadow-sm"
-                                                          : "border-slate-200 bg-white/70 text-slate-500"
-                                                      }`}
-                                                    >
-                                                      {change.kind === "correction" && <span className="mr-1 font-sans text-amber-700">Corrected:</span>}
-                                                      {formatFrontierChange(exercise.metric, change)}
-                                                      {current && <span className="sr-only"> (current)</span>}
-                                                    </span>
-                                                  </li>
-                                                )
-                                              })}
-                                            </ol>
-                                          </div>
-                                        ) : (
-                                          <p className="text-xs text-slate-400">No marks recorded yet.</p>
-                                        )}
-
-                                        <div className="mt-2.5 flex items-center justify-between gap-3 border-t border-indigo-100 pt-2.5">
-                                          <p className="text-xs text-slate-500">
-                                            {recency.description}
-                                            {lastTried && <time dateTime={lastTried} className="mt-0.5 block">
-                                              {new Date(lastTried).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}
-                                            </time>}
-                                          </p>
-                                          <FrontierAttemptButton exercise={exercise} onSetToday={(tried) => onSetAttemptToday(exercise, tried)} />
-                                        </div>
-                                        <FrontierEffortUndo exercise={exercise} onUndo={(attemptId) => onUndoEffort(exercise, attemptId)} />
-                                      </div>
-                                    )}
                                   </li>
                                 )
                               })}
@@ -399,6 +383,24 @@ function groupExercises(exercises: FrontierExercise[]): EquipmentGroup[] {
     })
 
   return [...groups.values()]
+}
+
+function filterGroups(groups: EquipmentGroup[], station: string, query: string): EquipmentGroup[] {
+  const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
+  const stations = station ? groups.filter((group) => group.name === station) : groups
+  if (!terms.length) return stations
+
+  return stations.flatMap((group) => {
+    const bodyPartGroups = group.bodyPartGroups.flatMap((bodyPart) => {
+      const exercises = bodyPart.exercises.filter(({ displayName }) => {
+        const text = `${group.name} ${bodyPart.name} ${displayName}`.toLocaleLowerCase()
+        return terms.every((term) => text.includes(term))
+      })
+      return exercises.length ? [{ ...bodyPart, exercises }] : []
+    })
+    const exerciseCount = bodyPartGroups.reduce((count, part) => count + part.exercises.length, 0)
+    return exerciseCount ? [{ ...group, bodyPartGroups, exerciseCount }] : []
+  })
 }
 
 function EquipmentIcon({ name }: { name: string }) {

@@ -1,4 +1,5 @@
 export type FrontierResistanceUnit = "lb" | "kg" | "setting"
+export type FrontierLoadBasis = "unspecified" | "total" | "per-hand" | "per-side"
 
 export type FrontierMetric =
   | "reps"
@@ -44,6 +45,7 @@ export interface FrontierAttempt {
 export interface FrontierMetricHistory {
   id: string
   resistanceUnit?: FrontierResistanceUnit
+  loadBasis?: FrontierLoadBasis
   metric: FrontierMetric
   changes: FrontierChange[]
   attempts: FrontierAttempt[]
@@ -55,6 +57,8 @@ export interface FrontierEntrySave {
   equipment: string
   bodyPart: FrontierBodyPart
   resistanceUnit?: FrontierResistanceUnit
+  loadBasis?: FrontierLoadBasis
+  unilateral?: boolean
   metric: FrontierMetric
   value: FrontierValue | null
   rawValue: string | null
@@ -69,6 +73,10 @@ export interface FrontierExercise {
   /** A simple organizational category, not an anatomical classification. */
   bodyPart?: FrontierBodyPart
   resistanceUnit?: FrontierResistanceUnit
+  /** How to read a weight in this measurement's history. Older cards have no convention. */
+  loadBasis?: FrontierLoadBasis
+  /** One shared frontier that both sides can achieve independently. */
+  unilateral?: boolean
   metric: FrontierMetric
   /** Explicit choices must not be replaced by legacy import inference. */
   metricSource?: "user" | "inferred"

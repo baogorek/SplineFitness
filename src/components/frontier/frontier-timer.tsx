@@ -9,7 +9,7 @@ import { useDialogFocus } from "@/hooks/use-dialog-focus"
 import { useFrontierTimer } from "@/hooks/use-frontier-timer"
 import { useWakeLock } from "@/hooks/use-wake-lock"
 import { formatFrontierTimerTime, getFrontierTimerTarget } from "@/lib/frontier-timer"
-import { formatDurationInput, formatFrontierChange, getCurrentFrontierChange, parseDuration } from "@/lib/frontier-utils"
+import { formatDurationInput, formatFrontierChange, formatFrontierValue, frontierWeightFieldLabel, getCurrentFrontierChange, parseDuration } from "@/lib/frontier-utils"
 import { getFrontierExerciseStructure } from "@/lib/frontier-structure"
 import { getFrontierTimerProposal, hasFrontierMarkForEffort, FrontierTimerProposal } from "@/lib/frontier-effort"
 import { FrontierAttempt, FrontierExercise } from "@/types/frontier"
@@ -32,7 +32,11 @@ interface FrontierTimerProps {
 
 export function FrontierTimer({ exercise, expanded, onExpand, onMinimize, onClose, initialWeight, choices, onSelectExercise, restTimer, onSetStart, onSetFinish, onRecord, onUndoEffort }: FrontierTimerProps) {
   const [targetInput, setTargetInput] = useState(() => formatDurationInput(getFrontierTimerTarget(exercise) ?? undefined))
-  const [weightInput, setWeightInput] = useState(() => String(initialWeight ?? (exercise ? getCurrentFrontierChange(exercise.metric, exercise.changes)?.value?.primary : undefined) ?? ""))
+  const [weightDraft, setWeightDraft] = useState(() => ({
+    unit: exercise?.resistanceUnit ?? "lb",
+    basis: exercise?.loadBasis ?? "unspecified",
+    value: String(initialWeight ?? (exercise ? getCurrentFrontierChange(exercise.metric, exercise.changes)?.value?.primary : undefined) ?? ""),
+  }))
   const [baseline, setBaseline] = useState(exercise)
   const [effort, setEffort] = useState<FrontierAttempt | null>(null)
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle")
@@ -83,6 +87,12 @@ export function FrontierTimer({ exercise, expanded, onExpand, onMinimize, onClos
         countingDown || ready
       )
   const currentMark = exercise ? getCurrentFrontierChange(exercise.metric, exercise.changes) : null
+  const weightSource = ready ? exercise : baseline
+  const unit = weightSource?.resistanceUnit ?? "lb"
+  const basis = weightSource?.loadBasis ?? "unspecified"
+  const weightInput = weightDraft.unit === unit && weightDraft.basis === basis
+    ? weightDraft.value
+    : String(weightSource ? getCurrentFrontierChange(weightSource.metric, weightSource.changes)?.value?.primary ?? "" : "")
   const weight = Number(weightInput)
   const invalidWeight = exercise?.metric === "weight-time" && Boolean(weightInput.trim()) && (!Number.isFinite(weight) || weight <= 0)
   const proposal = baseline && effort ? getFrontierTimerProposal(baseline, effort.elapsedSeconds ?? 0, effort.weight) : null
@@ -169,7 +179,9 @@ export function FrontierTimer({ exercise, expanded, onExpand, onMinimize, onClos
           <div className="min-w-0">
             <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-indigo-500">Frontier timer</p>
             <h2 id="frontier-timer-title" className="mt-1 break-words font-serif text-2xl font-bold">{name}</h2>
-            {structure?.equipment && <p className="mt-1 text-xs text-slate-500">{structure.equipment}</p>}
+            {(structure?.equipment || exercise?.unilateral) && (
+              <p className="mt-1 text-xs text-slate-500">{[structure?.equipment, exercise?.unilateral && "Unilateral"].filter(Boolean).join(" · ")}</p>
+            )}
           </div>
           <Button variant="ghost" size="icon" className="shrink-0" onClick={dismiss} aria-label={ready || finished ? "Close timer" : "Minimize timer"}>
             {ready || finished ? <X className="h-5 w-5" /> : <Minimize2 className="h-5 w-5" />}
@@ -194,8 +206,8 @@ export function FrontierTimer({ exercise, expanded, onExpand, onMinimize, onClos
             )}
             {exercise?.metric === "weight-time" && (
               <div className="mb-4 space-y-2">
-                <label htmlFor="frontier-timer-weight" className="text-sm font-semibold">{exercise?.resistanceUnit === "setting" ? "Resistance setting used" : `Weight used (${exercise?.resistanceUnit ?? "lb"})`} <span className="font-normal text-slate-400">(optional)</span></label>
-                <Input id="frontier-timer-weight" inputMode="decimal" value={weightInput} onChange={(event) => setWeightInput(event.target.value)} aria-invalid={invalidWeight} className="h-12 bg-white font-mono" />
+                <label htmlFor="frontier-timer-weight" className="text-sm font-semibold">{frontierWeightFieldLabel(unit, basis)}{unit !== "setting" && ` (${unit})`} <span className="font-normal text-slate-400">(optional)</span></label>
+                <Input id="frontier-timer-weight" inputMode="decimal" value={weightInput} onChange={(event) => setWeightDraft({ unit, basis, value: event.target.value })} aria-invalid={invalidWeight} className="h-12 bg-white font-mono" />
                 <p className={`text-xs ${invalidWeight ? "text-red-600" : "text-slate-500"}`}>{invalidWeight ? "Enter a weight greater than zero." : "Confirm the weight to receive a frontier suggestion."}</p>
               </div>
             )}
@@ -214,7 +226,7 @@ export function FrontierTimer({ exercise, expanded, onExpand, onMinimize, onClos
               {invalidTarget ? "Enter a time greater than zero, such as 1:30 or 90s." : "Leave blank to use as a stopwatch."}
             </p>
             {exercise && currentMark && (
-              <p className="text-xs text-indigo-600">Current mark: {formatFrontierChange(exercise.metric, currentMark)}</p>
+              <p className="text-xs text-indigo-600">{exercise.unilateral ? "Weaker-side frontier" : "Current mark"}: {formatFrontierChange(exercise.metric, currentMark, exercise.loadBasis)}</p>
             )}
           </div>
         )}
@@ -265,8 +277,8 @@ export function FrontierTimer({ exercise, expanded, onExpand, onMinimize, onClos
                 )}
                 {proposal && baseline && !updated && !undone && (
                   <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-4">
-                    <p className="text-sm font-semibold">Update frontier to <span className="break-words font-mono">{formatFrontierChange(baseline.metric, { id: "proposal", kind: "progress", ...proposal })}</span>?</p>
-                    <p className="mt-1 text-xs text-slate-600">Suggested time uses the last 15-second mark you reached.{effort.weight !== undefined && ` Confirm this effort used ${effort.weight} ${baseline.resistanceUnit === "setting" ? "setting" : baseline.resistanceUnit ?? "lb"}.`}</p>
+                    <p className="text-sm font-semibold">Update frontier to <span className="break-words font-mono">{formatFrontierChange(baseline.metric, { id: "proposal", kind: "progress", ...proposal }, baseline.loadBasis)}</span>?</p>
+                    <p className="mt-1 text-xs text-slate-600">{baseline.unilateral ? "Save this mark when both sides can achieve it." : "Suggested time uses the last 15-second mark you reached."}{effort.weight !== undefined && ` Confirm this effort used ${formatFrontierValue("weight", { primary: effort.weight, unit: baseline.resistanceUnit }, baseline.loadBasis)}.`}</p>
                     <Button className="mt-3 w-full bg-indigo-600 text-white hover:bg-indigo-700" disabled={saveState !== "saved"} onClick={() => void saveEffort(effort, true)}>Update frontier</Button>
                     <p className="mt-2 text-xs text-slate-500">Choose Done to keep only the recorded effort.</p>
                   </div>

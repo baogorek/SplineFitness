@@ -3,16 +3,20 @@
 import { useState } from "react"
 import { History, RotateCcw, Timer, Trash2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { FrontierHistoryList } from "./frontier-history-list"
 import { Input } from "@/components/ui/input"
 import {
   formatDurationInput,
   formatFrontierChange,
+  frontierWeightFieldLabel,
   FRONTIER_METRIC_OPTIONS,
   getCurrentFrontier,
   getCurrentFrontierChange,
   isFrontierImprovement,
+  isFrontierWeightMetric,
   parseDuration,
 } from "@/lib/frontier-utils"
+import { startsNewFrontier } from "@/lib/frontier-exercise"
 import { useDialogFocus } from "@/hooks/use-dialog-focus"
 import {
   FRONTIER_BODY_PARTS,
@@ -21,9 +25,9 @@ import {
 import { cn } from "@/lib/utils"
 import {
   FrontierBodyPart,
-  FrontierChange,
   FrontierEntrySave,
   FrontierExercise,
+  FrontierLoadBasis,
   FrontierMetric,
   FrontierValue,
   FrontierResistanceUnit,
@@ -66,25 +70,34 @@ export function FrontierEntrySheet({
   )
   const [metric, setMetric] = useState<FrontierMetric>(exercise?.metric ?? "reps")
   const [resistanceUnit, setResistanceUnit] = useState<FrontierResistanceUnit>(exercise?.resistanceUnit ?? "lb")
+  const [loadBasis, setLoadBasis] = useState<FrontierLoadBasis>(
+    exercise && isFrontierWeightMetric(exercise.metric) && exercise.resistanceUnit !== "setting"
+      ? exercise.loadBasis ?? "unspecified"
+      : "total"
+  )
+  const [unilateral, setUnilateral] = useState(Boolean(exercise?.unilateral))
+  const usesLoadBasis = isFrontierWeightMetric(metric) && resistanceUnit !== "setting"
+  const basisChanged = usesLoadBasis && loadBasis !== (exercise?.loadBasis ?? "unspecified")
+  const movementChanged = unilateral !== Boolean(exercise?.unilateral)
+  const metricChanged = Boolean(exercise && startsNewFrontier(exercise, { metric, resistanceUnit, loadBasis }))
+  const currentChange = metricChanged ? null : savedChange
+  const current = metricChanged ? null : savedCurrent
   // Untouched fields follow a newly confirmed timer mark; actual drafts stay intact.
   const [primaryDraft, setPrimary] = useState<string | null>(null)
-  const primary = primaryDraft ?? (savedCurrent ? String(savedCurrent.primary) : "")
+  const primary = primaryDraft ?? (current ? String(current.primary) : "")
   const [durationDraft, setDuration] = useState<string | null>(null)
   const duration = durationDraft ?? (metric === "weight-time"
-    ? formatDurationInput(savedCurrent?.secondary)
+    ? formatDurationInput(current?.secondary)
     : metric.startsWith("duration")
-      ? formatDurationInput(savedCurrent?.primary)
+      ? formatDurationInput(current?.primary)
       : ""
   )
   const [customMarkDraft, setCustomMark] = useState<string | null>(null)
-  const customMark = customMarkDraft ?? (exercise?.metric === "freeform" ? savedChange?.rawValue ?? "" : "")
+  const customMark = customMarkDraft ?? (metric === "freeform" ? currentChange?.rawValue ?? "" : "")
   const [correcting, setCorrecting] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
   const [showMetricOptions, setShowMetricOptions] = useState(!exercise || exercise.changes.length === 0)
 
-  const metricChanged = Boolean(exercise && (metric !== exercise.metric || ((metric === "weight" || metric === "weight-time") && resistanceUnit !== (exercise.resistanceUnit ?? "lb"))))
-  const currentChange = metricChanged ? null : savedChange
-  const current = metricChanged ? null : savedCurrent
   const historyCount = (exercise?.changes.length ?? 0)
     + (exercise?.metricHistory ?? []).reduce((count, history) => count + history.changes.length, 0)
   const hasHistory = historyCount > 0 || Boolean(exercise?.metricHistory?.length)
@@ -124,6 +137,8 @@ export function FrontierEntrySheet({
         name.trim() !== initialStructure?.name
         || equipment.trim() !== initialStructure?.equipment
         || bodyPart !== initialStructure?.bodyPart
+        || movementChanged
+        || basisChanged
         || metricChanged
       )
   )
@@ -157,16 +172,9 @@ export function FrontierEntrySheet({
     if (nextMetric === metric) return
     setMetric(nextMetric)
     setCorrecting(false)
-    const restoring = nextMetric === exercise?.metric
-    setPrimary(restoring && savedCurrent ? String(savedCurrent.primary) : "")
-    setDuration(restoring
-      ? nextMetric === "weight-time"
-        ? formatDurationInput(savedCurrent?.secondary)
-        : nextMetric.startsWith("duration")
-          ? formatDurationInput(savedCurrent?.primary)
-          : ""
-      : "")
-    setCustomMark(restoring && nextMetric === "freeform" ? savedChange?.rawValue ?? "" : "")
+    setPrimary(null)
+    setDuration(null)
+    setCustomMark(null)
   }
 
   const handleSubmit = () => {
@@ -177,6 +185,8 @@ export function FrontierEntrySheet({
       bodyPart,
       metric,
       resistanceUnit,
+      ...(usesLoadBasis ? { loadBasis } : {}),
+      unilateral,
       value: parsedValue,
       rawValue,
       valueAction: !hasMeasure
@@ -201,7 +211,7 @@ export function FrontierEntrySheet({
   const invalidMeasure = !hasMeasure && !measureFieldsEmpty
   const proposedMark = formatFrontierChange(metric, {
     id: "draft", kind: "correction", value: parsedValue ?? undefined, rawValue: rawValue ?? undefined,
-  })
+  }, loadBasis)
 
   return (
     <div className={active ? "fixed inset-0 z-[70] flex items-end justify-center sm:items-center" : "hidden"}>
@@ -218,26 +228,26 @@ export function FrontierEntrySheet({
         aria-modal="true"
         aria-labelledby="frontier-entry-title"
         tabIndex={-1}
-        className="relative z-10 max-h-[92vh] w-full overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-5 shadow-2xl sm:max-w-lg sm:rounded-3xl sm:p-6"
+        className="relative z-10 flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl sm:max-w-lg sm:rounded-3xl"
       >
-        <div className="mb-5 flex items-start justify-between gap-4">
-          <div>
+        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-100 px-5 py-4 sm:px-6">
+          <div className="max-h-[35dvh] min-w-0 overflow-y-auto">
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-indigo-500">
               {exercise ? (correcting ? "Correct record" : "Edit exercise") : "New exercise"}
             </p>
-            <h2 id="frontier-entry-title" className="mt-1 text-xl font-bold text-slate-900">
+            <h2 id="frontier-entry-title" className="mt-1 break-words text-xl font-bold text-slate-900">
               {initialStructure?.name ?? "Add a row"}
             </h2>
           </div>
-          <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close">
+          <Button variant="ghost" size="icon" className="size-11" onClick={onClose} aria-label="Close">
             <X className="h-5 w-5" />
           </Button>
         </div>
 
-        <div className="space-y-5">
+        <div className="min-h-0 space-y-5 overflow-y-auto overscroll-contain p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6">
           {exercise && onTime && (
             <div className="space-y-2">
-              <Button variant="outline" className="h-12 w-full border-indigo-200 text-indigo-700" disabled={timerInUse || metricChanged} onClick={() => onTime(metric === "weight-time" && Number(primary) > 0 ? Number(primary) : undefined)}>
+              <Button variant="outline" className="h-12 w-full border-indigo-200 text-indigo-700" disabled={timerInUse || metricChanged || basisChanged || movementChanged} onClick={() => onTime(metric === "weight-time" && Number(primary) > 0 ? Number(primary) : undefined)}>
                 <Timer className="mr-2 h-4 w-4" />{timerInUse ? "Finish the active timer to start another" : "Time this exercise"}
               </Button>
               <p className="text-xs text-slate-500">Your edits stay here while you time the exercise. Frontier suggestions use the saved measurement and mark.</p>
@@ -299,6 +309,12 @@ export function FrontierEntrySheet({
               className="h-11"
             />
           </div>
+
+          <label className="flex min-h-11 items-center gap-3 text-sm font-semibold text-slate-700">
+            <input type="checkbox" checked={unilateral} onChange={(event) => setUnilateral(event.target.checked)}
+              className="size-4 accent-indigo-600" />
+            Unilateral (one side at a time)
+          </label>
 
           {!showMetricOptions && (
             <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3">
@@ -363,7 +379,7 @@ export function FrontierEntrySheet({
                     Your frontier
                   </p>
                   <p className="mt-1 break-words font-mono text-2xl font-bold text-indigo-950">
-                    {formatFrontierChange(metric, currentChange)}
+                    {formatFrontierChange(metric, currentChange, loadBasis)}
                   </p>
                 </div>
                 <Button
@@ -383,8 +399,8 @@ export function FrontierEntrySheet({
               <select className="h-12 w-full rounded-md border border-slate-200 bg-white px-3" value={resistanceUnit}
                 onChange={(event) => {
                   setResistanceUnit(event.target.value as FrontierResistanceUnit)
-                  setPrimary("")
-                  setDuration("")
+                  setPrimary(null)
+                  setDuration(null)
                   setCorrecting(false)
                 }}>
                 <option value="lb">Pounds (lb)</option>
@@ -394,8 +410,34 @@ export function FrontierEntrySheet({
               <p className="text-xs font-normal text-slate-500">Use resistance settings for numbered machine levels. Higher settings count as progress.</p>
             </label>
           )}
+          {usesLoadBasis && (
+            <div className="space-y-2">
+              <label htmlFor="frontier-load-basis" className="text-sm font-semibold text-slate-700">Record weight as</label>
+              <select id="frontier-load-basis" value={loadBasis}
+                onChange={(event) => {
+                  const next = event.target.value as FrontierLoadBasis
+                  if (exercise && (metricChanged || startsNewFrontier(exercise, { metric, resistanceUnit, loadBasis: next }))) {
+                    setPrimary(null)
+                    setDuration(null)
+                    setCorrecting(false)
+                  }
+                  setLoadBasis(next)
+                }}
+                className="h-12 w-full rounded-md border border-slate-200 bg-white px-3">
+                {exercise && (!exercise.loadBasis || exercise.loadBasis === "unspecified") && <option value="unspecified">Unspecified</option>}
+                <option value="total">Total weight lifted at once</option>
+                <option value="per-hand">Weight per hand</option>
+                <option value="per-side">Weight on the working side</option>
+              </select>
+              {exercise && exercise.changes.length > 0 && !metricChanged && (!exercise.loadBasis || exercise.loadBasis === "unspecified") && (
+                <p className="text-xs text-slate-500">Choosing a convention labels the existing weights in this measurement.</p>
+              )}
+            </div>
+          )}
+          {unilateral && <p className="text-sm text-indigo-700">Enter the mark both sides can achieve. The weaker side sets your frontier.</p>}
           <FrontierValueFields
             resistanceUnit={resistanceUnit}
+            loadBasis={loadBasis}
             metric={metric}
             primary={primary}
             duration={duration}
@@ -420,7 +462,7 @@ export function FrontierEntrySheet({
                 className="h-auto min-h-11 w-full whitespace-normal border-amber-300 bg-white px-3 py-2 text-amber-900"
                 onClick={() => setCorrecting(true)}
               >
-                Correct {formatFrontierChange(metric, currentChange)} → {proposedMark}
+                Correct {formatFrontierChange(metric, currentChange, loadBasis)} → {proposedMark}
               </Button>
             </div>
           )}
@@ -429,7 +471,7 @@ export function FrontierEntrySheet({
             <div role="status" className="space-y-1 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">
               <p className="break-words font-semibold">
                 {hasMeasure && valueChanged
-                  ? `Correct ${formatFrontierChange(metric, currentChange)} → ${proposedMark}`
+                  ? `Correct ${formatFrontierChange(metric, currentChange, loadBasis)} → ${proposedMark}`
                   : "Enter the correct record."}
               </p>
               <p>Your previous record stays in history. This correction won&apos;t count as a new effort.</p>
@@ -477,7 +519,7 @@ export function FrontierEntrySheet({
                       <p className="mb-2 text-xs font-semibold text-slate-500">
                         {FRONTIER_METRIC_OPTIONS.find((option) => option.value === exercise.metric)?.shortLabel}
                       </p>
-                      <FrontierHistoryList metric={exercise.metric} changes={exercise.changes} currentId={savedChange?.id} />
+                      <FrontierHistoryList metric={exercise.metric} changes={exercise.changes} currentId={savedChange?.id} loadBasis={exercise.loadBasis} />
                     </div>
                   )}
                   {[...(exercise.metricHistory ?? [])].reverse().map((history) => (
@@ -486,7 +528,7 @@ export function FrontierEntrySheet({
                         {FRONTIER_METRIC_OPTIONS.find((option) => option.value === history.metric)?.shortLabel}
                         {" · Previous measurement · "}{new Date(history.endedAt).toLocaleDateString()}
                       </p>
-                      <FrontierHistoryList metric={history.metric} changes={history.changes} />
+                      <FrontierHistoryList metric={history.metric} changes={history.changes} loadBasis={history.loadBasis} />
                       {history.attempts.length > 0 && (
                         <p className="mt-2 text-xs text-slate-400">
                           Tried on {history.attempts.map((attempt) => new Date(attempt.attemptedAt).toLocaleDateString()).join(", ")}
@@ -516,45 +558,9 @@ export function FrontierEntrySheet({
   )
 }
 
-function FrontierHistoryList({ metric, changes, currentId }: {
-  metric: FrontierMetric
-  changes: FrontierChange[]
-  currentId?: string
-}) {
-  if (changes.length === 0) return null
-  return (
-    <ol className="divide-y divide-slate-100 rounded-xl border border-slate-200 px-3">
-      {[...changes].reverse().map((change, reverseIndex) => {
-        const previous = change.kind === "correction"
-          ? getCurrentFrontierChange(metric, changes.slice(0, changes.length - 1 - reverseIndex))
-          : null
-        return (
-          <li key={change.id} className="flex items-center justify-between gap-3 py-2 text-sm">
-            <div className="min-w-0 break-words">
-              {change.kind === "correction" && (
-                <span className="block text-xs font-semibold text-amber-700">Corrected</span>
-              )}
-              <span className="font-mono font-semibold text-slate-800">
-                {previous && <>{formatFrontierChange(metric, previous)} → </>}
-                {formatFrontierChange(metric, change)}
-              </span>
-            </div>
-            <span className="shrink-0 text-xs text-slate-400">
-              {change.id === currentId
-                ? "Current"
-                : change.recordedAt
-                  ? new Date(change.recordedAt).toLocaleDateString()
-                  : "Imported"}
-            </span>
-          </li>
-        )
-      })}
-    </ol>
-  )
-}
-
 interface FrontierValueFieldsProps {
   resistanceUnit: FrontierResistanceUnit
+  loadBasis: FrontierLoadBasis
   metric: FrontierMetric
   primary: string
   duration: string
@@ -567,6 +573,7 @@ interface FrontierValueFieldsProps {
 
 function FrontierValueFields({
   resistanceUnit,
+  loadBasis,
   metric,
   primary,
   duration,
@@ -576,6 +583,7 @@ function FrontierValueFields({
   onDurationChange,
   onCustomMarkChange,
 }: FrontierValueFieldsProps) {
+  const weightLabel = frontierWeightFieldLabel(resistanceUnit, loadBasis)
   if (metric === "freeform") {
     return (
       <div className="space-y-2">
@@ -599,7 +607,7 @@ function FrontierValueFields({
       <div className="grid grid-cols-2 gap-3">
         <NumberField
           id="frontier-weight"
-          label={resistanceUnit === "setting" ? "Resistance setting" : "Weight"}
+          label={weightLabel}
           value={primary}
           suffix={resistanceUnit === "setting" ? "level" : resistanceUnit}
           step="any"
@@ -617,7 +625,7 @@ function FrontierValueFields({
 
   const configuration = {
     reps: { label: "Best single set", suffix: "reps", step: "1" },
-    weight: { label: resistanceUnit === "setting" ? "Resistance setting" : "Weight", suffix: resistanceUnit === "setting" ? "level" : resistanceUnit, step: "any" },
+    weight: { label: weightLabel, suffix: resistanceUnit === "setting" ? "level" : resistanceUnit, step: "any" },
     speed: { label: "Speed", suffix: "mph", step: "any" },
   }[metric]
 
